@@ -48,7 +48,7 @@ function M.check()
 
   if res.code ~= 0 or res.stdout == "" then
     vim.health.error("no llama-server at " .. cfg.endpoint, {
-      "Start it, e.g.: llama-server -m <mellum-4b-dpo>.gguf --port 8012",
+      "Start it, e.g.: llama-server -hf JetBrains/Mellum-4b-dpo-all-gguf --port 8012",
     })
     return
   end

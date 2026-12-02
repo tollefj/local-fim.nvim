@@ -4,7 +4,7 @@ github copilot-style fill-in-the-middle code completion in Neovim. Inference is 
 
 ## reqs
 
-- Neovim >= 0.10
+- Neovim >= 0.11
 - `curl`
 - `llama-server` (comes with [llama.cpp](https://github.com/ggml-org/llama.cpp))
 
@@ -46,15 +46,34 @@ return {
   event = "VimEnter",
   opts = {
     endpoint = "http://127.0.0.1:8012",
-    profile = "qwen2.5-coder",
+    profile = "mellum-4b",
     profiles = {
+      -- SPM order with <filename> repo context, built by the plugin itself
+      ["mellum-4b"] = {
+        mode = "completion",
+        stop = { "<|endoftext|>", "<filename>", "<fim_pad>" },
+        server = {
+          hf = "JetBrains/Mellum-4b-dpo-all-gguf",
+          gguf = "mellum-4b-dpo-all.Q8_0.gguf",
+          ctx = 8192,
+        },
+      },
       ["qwen2.5-coder"] = {
         mode = "infill",
-        top_p = 0.9,
         stop = { "<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>" },
         server = {
           hf = "ggml-org/Qwen2.5-Coder-3B-Q8_0-GGUF",
           gguf = "qwen2.5-coder-3b-q8_0.gguf",
+          ctx = 8192,
+        },
+      },
+      -- MoE, ~3B active, needs a lot of RAM
+      ["qwen3-coder-30b"] = {
+        mode = "infill",
+        stop = { "<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>" },
+        server = {
+          hf = "ggml-org/Qwen3-Coder-30B-A3B-Instruct-Q8_0-GGUF",
+          gguf = "qwen3-coder-30b-a3b-instruct-q8_0.gguf",
           ctx = 8192,
         },
       },
@@ -68,66 +87,46 @@ return {
 }
 ```
 
-### packer.nvim
+### packer.nvim / vim-plug
 
-```lua
-use({
-  "tollefj/local-fim.nvim",
-  config = function()
-    local fim = require("local-fim")
-    fim.setup({
-      endpoint = "http://127.0.0.1:8012",
-      profile = "qwen2.5-coder",
-      profiles = {
-        ["qwen2.5-coder"] = {
-          mode = "infill",
-          top_p = 0.9,
-          stop = { "<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>" },
-          server = {
-            hf = "ggml-org/Qwen2.5-Coder-3B-Q8_0-GGUF",
-            gguf = "qwen2.5-coder-3b-q8_0.gguf",
-            ctx = 8192,
-          },
-        },
-      },
-    })
-    require("local-fim.server").ensure(fim.config)
-  end,
-})
-```
-
-### vim-plug
-
-```vim
-Plug 'tollefj/local-fim.nvim'
-```
-
-then in your config (`init.lua`, or a `lua require(...)`'d file), call setup the same way as above:
+install `tollefj/local-fim.nvim` and call setup with the same `opts` table as above:
 
 ```lua
 local fim = require("local-fim")
-fim.setup({
-  endpoint = "http://127.0.0.1:8012",
-  profile = "qwen2.5-coder",
-  profiles = {
-    ["qwen2.5-coder"] = {
-      mode = "infill",
-      top_p = 0.9,
-      stop = { "<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>" },
-      server = {
-        hf = "ggml-org/Qwen2.5-Coder-3B-Q8_0-GGUF",
-        gguf = "qwen2.5-coder-3b-q8_0.gguf",
-        ctx = 8192,
-      },
-    },
-  },
-})
+fim.setup(opts)
 require("local-fim.server").ensure(fim.config)
 ```
 
 ## usage
 
-`<C-g>` to generate
-`<C-k>` to dismiss
-`:LocalFimProfile` lets you swap models/profile
+suggestions show up automatically while typing in insert mode (100ms debounce, skipped when there's more than 8 chars right of the cursor). keep typing what the ghost text says and it stays put.
 
+after a suggestion shows, the plugin already asks for the *next* one (as if you accepted it), so Tab Tab Tab chains without waiting. if you keep typing while a request is still running and what you typed matches the start of the answer, you get the rest of it instead of a fresh request.
+
+`<C-g>` to generate manually
+`<C-k>` to dismiss
+`:LocalFimToggleAuto` turns auto-suggest on/off
+`:LocalFimProfile` lets you swap models/profile
+`:LocalFimStats` shows prefetch hits, reused late responses and the last request's timings (prompt tokens, how many came from the server cache, generation time)
+
+accept keys are off by default. they fall through to the normal key when there's no suggestion:
+
+```lua
+keymaps = {
+  accept = "<Tab>",        -- whole suggestion
+  accept_line = "<S-Tab>", -- first line
+  accept_word = "<C-l>",   -- next word
+},
+auto = {
+  enabled = true,
+  debounce_ms = 100,
+  max_line_suffix = 8,
+  lsp_timeout_ms = 50, -- LSP deadline for auto requests, 0 to skip LSP there
+  warm_ms = 500,       -- pre-process ring context this long after it changes, 0 to disable
+  prefetch = true,     -- request the next suggestion ahead of time
+},
+```
+
+the ring context is snippets around the cursor of buffers you leave, enter or save, plus yanked text (3+ lines). near-duplicates get replaced.
+
+when the plugin spawns llama-server it passes `--cache-reuse 256 -b 1024 -ub 1024`, same as llama.cpp's `--fim-*` presets. if you run the server yourself, add those so the ring context isn't re-processed on every request.

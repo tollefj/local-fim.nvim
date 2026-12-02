@@ -141,11 +141,11 @@ local function enclosing_text(tbuf, defrow, defcol, cfg)
   return table.concat(vim.api.nvim_buf_get_lines(tbuf, defrow, er, false), "\n")
 end
 
-local function build_entries(locs, src_bufnr, cfg, seen)
+local function build_entries(locs, src_bufnr, cfg, encoding)
   local src_name = vim.api.nvim_buf_get_name(src_bufnr)
-  local entries = {}
+  local entries, seen = {}, {}
   for _, loc in ipairs(locs) do
-    local uri, drow, dcol = loc_target(loc)
+    local uri, drow, dchar = loc_target(loc)
     if uri then
       local fname = vim.uri_to_fname(uri)
       local key = fname .. ":" .. drow
@@ -153,9 +153,11 @@ local function build_entries(locs, src_bufnr, cfg, seen)
         seen[key] = true
         local tbuf = vim.uri_to_bufnr(uri)
         vim.fn.bufload(tbuf)
+        local line = vim.api.nvim_buf_get_lines(tbuf, drow, drow + 1, false)[1] or ""
+        local dcol = vim.str_byteindex(line, encoding, math.min(dchar, vim.str_utfindex(line, encoding)), false)
         local text = enclosing_text(tbuf, drow, dcol, cfg)
         if text and not text:match("^%s*$") then
-          entries[#entries + 1] = { filename = vim.fn.fnamemodify(fname, ":."), text = text }
+          entries[#entries + 1] = { key = key, filename = vim.fn.fnamemodify(fname, ":."), text = text }
         end
       end
     end
@@ -163,70 +165,103 @@ local function build_entries(locs, src_bufnr, cfg, seen)
   return entries
 end
 
--- always calls back exactly once: on all responses, on the deadline, or immediately if nothing to do
-function M.collect(cfg, bufnr, row, col, callback)
-  if not (cfg.lsp and cfg.lsp.enabled) then
-    return callback({})
-  end
-  if #vim.lsp.get_clients({ bufnr = bufnr }) == 0 then
-    return callback({})
-  end
+-- resolved definitions per symbol, so repeated triggers (auto mode) skip the
+-- round-trip; late responses that missed the deadline still land here
+local CACHE_TTL_MS = 30000
+local resolved = {}
 
-  local positions = dedupe_and_cap(candidate_positions(bufnr, row, col, cfg), cfg.lsp.max_symbols)
+local function cache_key(bufnr, method, name)
+  return bufnr .. "|" .. method .. "|" .. name
+end
+
+local function cached(k)
+  local c = resolved[k]
+  if c and vim.uv.now() - c.at < CACHE_TTL_MS then
+    return c.entries
+  end
+end
+
+function M.clear_cache()
+  resolved = {}
+end
+
+-- always calls back exactly once: on all responses, on the deadline, or immediately if nothing to do
+function M.collect(cfg, bufnr, row, col, timeout_ms, callback)
+  if not (cfg.lsp and cfg.lsp.enabled) or timeout_ms <= 0 then
+    return callback({})
+  end
+  local clients = vim.lsp.get_clients({ bufnr = bufnr })
+  if #clients == 0 then
+    return callback({})
+  end
+  local encoding = clients[1].offset_encoding or "utf-16"
+
   local requests = {}
-  for _, pos in ipairs(positions) do
-    requests[#requests + 1] = { method = "textDocument/definition", pos = pos, type = false }
+  for _, pos in ipairs(dedupe_and_cap(candidate_positions(bufnr, row, col, cfg), cfg.lsp.max_symbols)) do
+    requests[#requests + 1] = { method = "textDocument/definition", pos = pos }
   end
   local receiver = member_receiver(bufnr, row, col)
   if receiver then
-    requests[#requests + 1] = { method = "textDocument/typeDefinition", pos = receiver, type = true }
+    requests[#requests + 1] = { method = "textDocument/typeDefinition", pos = receiver }
   end
   if #requests == 0 then
     return callback({})
   end
 
-  local def_locs, type_locs = {}, {}
-  local pending = #requests
   local done = false
   local function finish()
     if done then
       return
     end
     done = true
-    local seen = {}
-    local entries = build_entries(def_locs, bufnr, cfg, seen)
-    for _, e in ipairs(build_entries(type_locs, bufnr, cfg, seen)) do
-      entries[#entries + 1] = e
+    local entries, seen = {}, {}
+    for _, req in ipairs(requests) do
+      for _, e in ipairs(cached(cache_key(bufnr, req.method, req.pos.name)) or {}) do
+        if not seen[e.key] then
+          seen[e.key] = true
+          entries[#entries + 1] = e
+        end
+      end
     end
     callback(entries)
   end
 
-  vim.defer_fn(finish, cfg.lsp.timeout_ms)
-
+  local pending = 0
   for _, req in ipairs(requests) do
-    local bucket = req.type and type_locs or def_locs
-    local params = {
-      textDocument = vim.lsp.util.make_text_document_params(bufnr),
-      position = { line = req.pos.row, character = req.pos.col },
-    }
-    vim.lsp.buf_request_all(bufnr, req.method, params, function(res)
-      for _, r in pairs(res or {}) do
-        local result = r.result
-        if result then
-          if result.uri or result.targetUri then
-            result = { result }
-          end
-          for _, loc in ipairs(result) do
-            bucket[#bucket + 1] = loc
+    local k = cache_key(bufnr, req.method, req.pos.name)
+    if not cached(k) then
+      pending = pending + 1
+      local line = vim.api.nvim_buf_get_lines(bufnr, req.pos.row, req.pos.row + 1, false)[1] or ""
+      local params = {
+        textDocument = vim.lsp.util.make_text_document_params(bufnr),
+        position = { line = req.pos.row, character = vim.str_utfindex(line, encoding, req.pos.col, false) },
+      }
+      vim.lsp.buf_request_all(bufnr, req.method, params, function(res)
+        local locs = {}
+        for _, r in pairs(res or {}) do
+          local result = r.result
+          if result then
+            if result.uri or result.targetUri then
+              result = { result }
+            end
+            vim.list_extend(locs, result)
           end
         end
-      end
-      pending = pending - 1
-      if pending == 0 then
-        finish()
-      end
-    end)
+        if vim.api.nvim_buf_is_valid(bufnr) then
+          resolved[k] = { at = vim.uv.now(), entries = build_entries(locs, bufnr, cfg, encoding) }
+        end
+        pending = pending - 1
+        if pending == 0 then
+          finish()
+        end
+      end)
+    end
   end
+
+  if pending == 0 then
+    return finish()
+  end
+  vim.defer_fn(finish, timeout_ms)
 end
 
 return M

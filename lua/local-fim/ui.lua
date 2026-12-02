@@ -59,14 +59,59 @@ function M.has_suggestion()
   return (row - 1) == M.current.row and col == M.current.col
 end
 
-function M.accept()
+-- keeps the suggestion alive when the user types the characters it predicted
+---@return boolean kept
+function M.advance()
+  local cur = M.current
+  if not cur or vim.api.nvim_get_current_buf() ~= cur.bufnr then
+    return false
+  end
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  if row - 1 ~= cur.row or col <= cur.col then
+    return false
+  end
+  local line = vim.api.nvim_buf_get_lines(cur.bufnr, cur.row, cur.row + 1, false)[1] or ""
+  local typed = line:sub(cur.col + 1, col)
+  if cur.text:sub(1, #typed) ~= typed then
+    return false
+  end
+  M.show(cur.text:sub(#typed + 1))
+  return true
+end
+
+local function next_line(text)
+  local first = text:match("^[^\n]*")
+  if first ~= "" then
+    return first
+  end
+  return text:match("^\n[^\n]*") or text
+end
+
+local function next_word(text)
+  return text:match("^%s*[%w_]+") or text:match("^%s*[^%w_%s]+") or text:match("^%s+") or text
+end
+
+local PIECES = {
+  all = function(text)
+    return text
+  end,
+  line = next_line,
+  word = next_word,
+}
+
+---@param kind? "all"|"line"|"word"
+---@return boolean accepted
+function M.accept(kind)
   if not M.has_suggestion() then
     return false
   end
   local text = M.current.text
+  local piece = PIECES[kind or "all"](text)
   M.clear()
-  local lines = vim.split(text, "\n", { plain = true })
-  vim.api.nvim_put(lines, "c", false, true)
+  vim.api.nvim_put(vim.split(piece, "\n", { plain = true }), "c", false, true)
+  if #piece < #text then
+    M.show(text:sub(#piece + 1))
+  end
   return true
 end
 

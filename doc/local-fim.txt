@@ -6,28 +6,27 @@ INTRODUCTION                                                       *local-fim*
 Fill-in-the-middle completion served by a local llama.cpp
 `llama-server`. Behaviour is selected by per-model profiles.
 
-Requirements: Neovim >= 0.10, `llama-server` on PATH, `curl`.
+Requirements: Neovim >= 0.11, `llama-server` on PATH, `curl`.
 
 ==============================================================================
 SETUP                                                        *local-fim-setup*
 
 This plugin ships no built-in profiles: `profile` and `profiles` are
-required. See README.md for ready-to-copy examples (Mellum, Qwen2.5-Coder,
-Qwen3.5).
+required. See README.md for ready-to-copy examples (Mellum-4b, Qwen2.5-Coder,
+Qwen3-Coder-30B-A3B).
 
 >lua
     local fim = require("local-fim")
     fim.setup({
       endpoint = "http://127.0.0.1:8012",
-      profile = "qwen2.5-coder",
+      profile = "mellum-4b",
       profiles = {
-        ["qwen2.5-coder"] = {
-          mode = "infill",
-          stop = { "<|endoftext|>", "<|fim_pad|>", "<|file_sep|>",
-                   "<|repo_name|>" },
+        ["mellum-4b"] = {
+          mode = "completion",
+          stop = { "<|endoftext|>", "<filename>", "<fim_pad>" },
           server = {
-            hf = "ggml-org/Qwen2.5-Coder-3B-Q8_0-GGUF",
-            gguf = "qwen2.5-coder-3b-q8_0.gguf",
+            hf = "JetBrains/Mellum-4b-dpo-all-gguf",
+            gguf = "mellum-4b-dpo-all.Q8_0.gguf",
             ctx = 8192,
           },
         },
@@ -36,7 +35,19 @@ Qwen3.5).
     require("local-fim.server").ensure(fim.config)
 <
 Options: `endpoint` (server URL), `profile` (active profile name, a key in
-`profiles`), `profiles`, `keymaps`, `highlight`.
+`profiles`), `profiles`, `keymaps`, `auto`, `highlight`.
+
+`keymaps.accept`, `keymaps.accept_line` and `keymaps.accept_word` are off
+by default; when set they accept the whole suggestion, its first line or its
+next word, and fall through to the key itself when there is no suggestion.
+
+`auto` controls auto-suggest in Insert mode: `enabled`, `debounce_ms`,
+`max_line_suffix` (skip when more chars are right of the cursor),
+`lsp_timeout_ms` (LSP deadline for auto requests, 0 skips LSP), `warm_ms`
+(delay before pre-processing changed ring context on the server, 0 disables)
+and `prefetch` (request the suggestion that follows an accept ahead of time).
+Run llama-server with `--cache-reuse 256 -b 1024 -ub 1024` so the warm-up
+pays off; the auto-started server already does.
 
 ==============================================================================
 PROFILES                                                  *local-fim-profiles*
@@ -49,11 +60,18 @@ Repetition-control fields (`dry_multiplier`, `dry_allowed_length`,
 `dry_penalty_last_n`, `dry_sequence_breakers`, `repeat_penalty`) are optional
 and, when set, passed straight through to llama-server's sampler.
 
-Example profiles for the Mellum and Qwen2.5-Coder/Qwen3.5 tokenizer families
-live in the README's "Profiles" section and in tests/fim/profiles.lua.
+Example profiles for Mellum-4b, Qwen2.5-Coder and Qwen3-Coder-30B-A3B live
+in the README's setup section.
 
 ==============================================================================
 COMMANDS                                                  *local-fim-commands*
+
+:LocalFimToggleAuto                                      *:LocalFimToggleAuto*
+    Turn auto-suggest on or off.
+
+:LocalFimStats                                                *:LocalFimStats*
+    Show prefetch hits, reused late responses and the last request's
+    server timings.
 
 :LocalFimComplete                                          *:LocalFimComplete*
     Request a suggestion at the cursor. Default insert-mode key: <C-g>.

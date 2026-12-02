@@ -38,7 +38,7 @@ local function build_cmd(cfg)
   end
   local cmd = { "llama-server" }
   vim.list_extend(cmd, margs)
-  vim.list_extend(cmd, { "--port", port, "-c", tostring(cfg.server.ctx)})
+  vim.list_extend(cmd, { "--port", port, "-c", tostring(cfg.server.ctx), "--cache-reuse", "256", "-b", "1024", "-ub", "1024" })
   return cmd
 end
 
