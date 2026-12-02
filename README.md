@@ -97,9 +97,9 @@ after a suggestion shows, the plugin already asks for the *next* one (as if you 
 `:LocalFimProfile` lets you swap models/profile
 statusline component: `require("local-fim").statusline()` gives `FIM <profile>` with ` ...` while a request runs, ` !` after a failed one, ` off` when auto-suggest is off, and the last latency otherwise. it redraws on its own and fires `User LocalFimStatus` on changes. `require("local-fim").status()` returns the raw table if you want your own format.
 
+if you're on Neovim's default statusline it gets added automatically (`statusline = false` to opt out). a statusline plugin or custom `statusline` is left alone, add it yourself:
+
 ```lua
--- native
-vim.o.statusline = "%f %m%=%{v:lua.require'local-fim'.statusline()} "
 -- lualine
 sections = { lualine_x = { function() return require("local-fim").statusline() end } }
 ```

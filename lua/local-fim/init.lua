@@ -21,6 +21,7 @@ M.profiles = vim.deepcopy(profiles.profiles)
 ---@field auto { enabled: boolean, debounce_ms: integer, max_line_suffix: integer, lsp_timeout_ms: integer, warm_ms: integer, prefetch: boolean }
 ---@field keymaps { trigger: string|false, dismiss: string|false, accept: string|false, accept_line: string|false, accept_word: string|false }
 ---@field highlight string
+---@field statusline boolean
 
 M.defaults = {
   endpoint = "http://127.0.0.1:8012",
@@ -56,6 +57,7 @@ M.defaults = {
     accept_word = false,
   },
   highlight = "Comment",
+  statusline = true,
 }
 
 ---@type local_fim.Config
@@ -322,6 +324,20 @@ function M.statusline()
   return "FIM " .. s.profile .. STATE_MARK[s.state] .. latency
 end
 
+local COMPONENT = "%{v:lua.require'local-fim'.statusline()} "
+
+-- adds the component to Neovim's own statusline only; statusline plugins own theirs
+local function install_statusline()
+  local current = vim.o.statusline
+  local default = vim.api.nvim_get_option_info2("statusline", {}).default
+  if not M.config.statusline or (current ~= "" and current ~= default) then
+    return
+  end
+  local base = current ~= "" and current or "%<%f %h%w%m%r%=%-14.(%l,%c%V%) %P"
+  local s, e = base:find("%=", 1, true)
+  vim.o.statusline = s and (base:sub(1, e) .. COMPONENT .. base:sub(e + 1)) or (base .. COMPONENT)
+end
+
 function M.toggle_auto()
   M.config.auto.enabled = not M.config.auto.enabled
   vim.notify("local-fim: auto-suggest " .. (M.config.auto.enabled and "on" or "off"))
@@ -473,6 +489,7 @@ function M.setup(opts)
 
   cancel_prefetch()
   ui.setup(M.config)
+  install_statusline()
   set_keymaps(M.config.keymaps)
   set_autocmds()
 
