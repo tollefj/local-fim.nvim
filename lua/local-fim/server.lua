@@ -67,9 +67,23 @@ function M.start(cfg)
     return
   end
 
-  M.job = vim.system(cmd, { text = false }, function()
+  local tail = {}
+  M.job = vim.system(cmd, {
+    stdout = false,
+    stderr = function(_, data)
+      if data then
+        tail[#tail + 1] = data
+        if #tail > 20 then
+          table.remove(tail, 1)
+        end
+      end
+    end,
+  }, vim.schedule_wrap(function(res)
     M.job = nil
-  end)
+    if res.code ~= 0 and res.signal ~= 15 then
+      vim.notify(("local-fim: llama-server exited (%d)\n%s"):format(res.code, table.concat(tail)), vim.log.levels.ERROR)
+    end
+  end))
   vim.notify("local-fim: starting llama-server\n" .. table.concat(cmd, " "), vim.log.levels.INFO)
 
   vim.api.nvim_create_autocmd("VimLeavePre", {

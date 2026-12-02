@@ -52,15 +52,24 @@ M.config = vim.tbl_deep_extend("force", vim.deepcopy(M.defaults), profiles.resol
 
 M._gen = 0
 
+local function cursor_key()
+  local row, col = unpack(vim.api.nvim_win_get_cursor(0))
+  return ("%d:%d:%d"):format(vim.api.nvim_get_current_buf(), row, col)
+end
+
 function M.complete()
   M._gen = M._gen + 1
   local gen = M._gen
+  local origin = cursor_key()
+  local function still_current()
+    return gen == M._gen and cursor_key() == origin
+  end
   context.gather(M.config, function(ctx)
-    if gen ~= M._gen then
+    if not still_current() then
       return
     end
     client.infill(ctx, M.config, function(content, _err)
-      if content and content ~= "" then
+      if content and content ~= "" and still_current() then
         ui.show(content)
       end
     end)
@@ -107,9 +116,9 @@ local function set_keymaps(km)
   if km.accept then
     vim.keymap.set("i", km.accept, function()
       if not M.accept() then
-        return km.accept
+        vim.api.nvim_feedkeys(vim.keycode(km.accept), "ni", false)
       end
-    end, { expr = true, desc = "local-fim: accept suggestion" })
+    end, { desc = "local-fim: accept suggestion" })
   end
 end
 

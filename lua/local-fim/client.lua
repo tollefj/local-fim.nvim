@@ -87,11 +87,11 @@ function M.infill(ctx, cfg, on_done)
     cfg.endpoint .. path,
     "-H",
     "Content-Type: application/json",
-    "-d",
-    vim.json.encode(body),
+    "--data-binary",
+    "@-",
   }
 
-  M.job = vim.system(cmd, { text = true }, vim.schedule_wrap(function(res)
+  M.job = vim.system(cmd, { text = true, stdin = vim.json.encode(body) }, vim.schedule_wrap(function(res)
     M.job = nil
     if res.code ~= 0 or res.stdout == nil or res.stdout == "" then
       if not notified_down then

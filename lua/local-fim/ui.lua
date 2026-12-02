@@ -12,7 +12,9 @@ end
 
 function M.clear()
   if M.current then
-    vim.api.nvim_buf_del_extmark(M.current.bufnr, ns, M.current.extmark)
+    if vim.api.nvim_buf_is_valid(M.current.bufnr) then
+      vim.api.nvim_buf_del_extmark(M.current.bufnr, ns, M.current.extmark)
+    end
     M.current = nil
   end
 end
