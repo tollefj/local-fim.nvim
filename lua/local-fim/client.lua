@@ -2,7 +2,13 @@ local M = {}
 
 M.jobs = {}
 M.last_timings = nil
+M.last_error = nil
 local notified_down = false
+
+local function status_changed()
+  vim.api.nvim_exec_autocmds("User", { pattern = "LocalFimStatus", modeline = false })
+  vim.cmd.redrawstatus()
+end
 
 local RESPONSE_FIELDS = {
   "content",
@@ -95,6 +101,7 @@ end
 
 ---@param slot? "main"|"prefetch"
 function M.cancel(slot)
+  local had_main = M.jobs.main ~= nil
   for name, job in pairs(M.jobs) do
     if slot == nil or slot == name then
       job.cancelled = true
@@ -103,6 +110,9 @@ function M.cancel(slot)
       end)
       M.jobs[name] = nil
     end
+  end
+  if had_main and not M.jobs.main then
+    status_changed()
   end
 end
 
@@ -134,6 +144,13 @@ function M.request(slot, ctx, cfg, on_done)
 
   local job = {}
   M.jobs[slot] = job
+  local function finish(content, err)
+    if slot == "main" then
+      M.last_error = err
+      status_changed()
+    end
+    on_done(content, err)
+  end
   job.handle = post(cfg, path, body, function(res)
     if job.cancelled then
       return
@@ -147,26 +164,29 @@ function M.request(slot, ctx, cfg, on_done)
           vim.log.levels.WARN
         )
       end
-      return on_done(nil, "request failed")
+      return finish(nil, "request failed")
     end
     notified_down = false
 
     local ok, decoded = pcall(vim.json.decode, res.stdout)
     if not ok or type(decoded) ~= "table" then
-      return on_done(nil, "invalid json")
+      return finish(nil, "invalid json")
     end
     if decoded.error then
       local msg = type(decoded.error) == "table" and decoded.error.message or tostring(decoded.error)
       if slot == "main" then
         vim.notify("local-fim: server error: " .. msg, vim.log.levels.ERROR)
       end
-      return on_done(nil, msg)
+      return finish(nil, msg)
     end
 
     M.last_timings = timings_of(decoded)
     M.last_timings.slot = slot
-    on_done(decoded.content or "", nil)
+    finish(decoded.content or "", nil)
   end)
+  if slot == "main" then
+    status_changed()
+  end
 end
 
 -- evaluates the ring context without generating, so the next real request

@@ -286,9 +286,46 @@ function M.stats()
   vim.notify("local-fim\n" .. table.concat(lines, "\n"))
 end
 
+---@class local_fim.Status
+---@field profile string?
+---@field state "busy"|"error"|"off"|"idle"
+---@field error string?
+---@field latency_ms number?
+
+---@return local_fim.Status
+function M.status()
+  local t = client.last_timings
+  local state = "idle"
+  if client.jobs.main then
+    state = "busy"
+  elseif client.last_error then
+    state = "error"
+  elseif not M.config.auto.enabled then
+    state = "off"
+  end
+  return {
+    profile = M.config.profile,
+    state = state,
+    error = client.last_error,
+    latency_ms = t and t.prompt_ms and t.predicted_ms and (t.prompt_ms + t.predicted_ms) or nil,
+  }
+end
+
+local STATE_MARK = { busy = " ...", error = " !", off = " off", idle = "" }
+
+function M.statusline()
+  local s = M.status()
+  if not s.profile then
+    return ""
+  end
+  local latency = s.state == "idle" and s.latency_ms and (" %dms"):format(s.latency_ms) or ""
+  return "FIM " .. s.profile .. STATE_MARK[s.state] .. latency
+end
+
 function M.toggle_auto()
   M.config.auto.enabled = not M.config.auto.enabled
   vim.notify("local-fim: auto-suggest " .. (M.config.auto.enabled and "on" or "off"))
+  vim.cmd.redrawstatus()
 end
 
 function M.has_suggestion()

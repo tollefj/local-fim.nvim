@@ -41,60 +41,48 @@ llama-server will spawn upon starting nvim with a y/n/change profile option.
 ### lazy.nvim
 
 ```lua
+
 return {
-  "tollefj/local-fim.nvim",
-  event = "VimEnter",
-  opts = {
-    endpoint = "http://127.0.0.1:8012",
-    profile = "mellum-4b",
-    profiles = {
-      -- SPM order with <filename> repo context, built by the plugin itself
-      ["mellum-4b"] = {
-        mode = "completion",
-        stop = { "<|endoftext|>", "<filename>", "<fim_pad>" },
-        server = {
-          hf = "JetBrains/Mellum-4b-dpo-all-gguf",
-          gguf = "mellum-4b-dpo-all.Q8_0.gguf",
-          ctx = 8192,
-        },
-      },
-      ["qwen2.5-coder"] = {
-        mode = "infill",
-        stop = { "<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>" },
-        server = {
-          hf = "ggml-org/Qwen2.5-Coder-3B-Q8_0-GGUF",
-          gguf = "qwen2.5-coder-3b-q8_0.gguf",
-          ctx = 8192,
-        },
-      },
-      -- MoE, ~3B active, needs a lot of RAM
-      ["qwen3-coder-30b"] = {
-        mode = "infill",
-        stop = { "<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>" },
-        server = {
-          hf = "ggml-org/Qwen3-Coder-30B-A3B-Instruct-Q8_0-GGUF",
-          gguf = "qwen3-coder-30b-a3b-instruct-q8_0.gguf",
-          ctx = 8192,
-        },
-      },
-    },
-  },
-  config = function(_, opts)
-    local fim = require("local-fim")
-    fim.setup(opts)
-    require("local-fim.server").ensure(fim.config)
-  end,
+	"tollefj/local-fim.nvim",
+	event = "VimEnter",
+	opts = {
+		endpoint = "http://127.0.0.1:8012",
+		profile = "mellum-4b",
+		keymaps = {
+			-- <Tab> for the whole suggestion is handled by the nvim-cmp mapping in lsp.lua
+			accept_line = "<S-Tab>",
+		},
+		profiles = {
+			["mellum-4b"] = {
+				mode = "completion",
+				stop = { "<|endoftext|>", "<filename>", "<fim_pad>" },
+				server = {
+					hf = "JetBrains/Mellum-4b-dpo-all-gguf",
+					gguf = "mellum-4b-dpo-all.Q8_0.gguf",
+					model_dir = "~/LLM/models/Mellum-4B-FIM",
+					ctx = 8192,
+				},
+			},
+			["qwen2.5-coder"] = {
+				mode = "infill",
+				top_p = 0.9,
+				stop = { "<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|repo_name|>" },
+				server = {
+					hf = "ggml-org/Qwen2.5-Coder-3B-Q8_0-GGUF",
+					gguf = "qwen2.5-coder-3b-q8_0.gguf",
+					model_dir = "~/LLM/models/Qwen2.5-coder-FIM",
+					ctx = 8192,
+				},
+			},
+		},
+	},
+	config = function(_, opts)
+		local fim = require("local-fim")
+		fim.setup(opts)
+		require("local-fim.server").ensure(fim.config)
+	end,
 }
-```
 
-### packer.nvim / vim-plug
-
-install `tollefj/local-fim.nvim` and call setup with the same `opts` table as above:
-
-```lua
-local fim = require("local-fim")
-fim.setup(opts)
-require("local-fim.server").ensure(fim.config)
 ```
 
 ## usage
@@ -107,6 +95,15 @@ after a suggestion shows, the plugin already asks for the *next* one (as if you 
 `<C-k>` to dismiss
 `:LocalFimToggleAuto` turns auto-suggest on/off
 `:LocalFimProfile` lets you swap models/profile
+statusline component: `require("local-fim").statusline()` gives `FIM <profile>` with ` ...` while a request runs, ` !` after a failed one, ` off` when auto-suggest is off, and the last latency otherwise. it redraws on its own and fires `User LocalFimStatus` on changes. `require("local-fim").status()` returns the raw table if you want your own format.
+
+```lua
+-- native
+vim.o.statusline = "%f %m%=%{v:lua.require'local-fim'.statusline()} "
+-- lualine
+sections = { lualine_x = { function() return require("local-fim").statusline() end } }
+```
+
 `:LocalFimStats` shows prefetch hits, reused late responses and the last request's timings (prompt tokens, how many came from the server cache, generation time)
 
 accept keys are off by default. they fall through to the normal key when there's no suggestion:
